@@ -305,6 +305,19 @@ def ya_arriba(wt, hashes, dias=30):
     return iguales, copias
 
 
+def misma_rama_remota(wt):
+    """The remote-tracking refs with the name of the checked-out branch (refs/remotes/<remoto>/<rama>), [] when HEAD
+    is detached or none exists."""
+    code, rama = _git(wt, "symbolic-ref", "--quiet", "--short", "HEAD")
+    rama = (rama or "").strip() if code == 0 else ""
+    if not rama:
+        return []
+    code, refs = _git(wt, "for-each-ref", "--format=%(refname)", "refs/remotes/*/" + rama)
+    if code != 0:
+        return []
+    return [r for r in (refs or "").split() if r.endswith("/" + rama) and r.count("/") == 3 + rama.count("/")]
+
+
 def guarda_sin_subir(project_id, entry):
     wt = entry.get("worktree") or entry.get("cwd") or ""
     code, out = _git(wt, "rev-list", "@{u}..HEAD")
@@ -313,6 +326,17 @@ def guarda_sin_subir(project_id, entry):
     if code != 0:
         return "no puedo saber si tiene commits sin subir en %s" % wt
     pendientes = [h for h in (out or "").split() if h]
+    if pendientes:
+        # 0.13.54: a branch made from origin/main keeps it as its upstream, so `@{u}..HEAD` lists the whole branch even
+        # after `git push origin <rama>` (3-tier 2026-10-21, plan-activo-ninguno, PR #60: «2 commit(s) suyo(s) sin
+        # subir» hours after the push). A commit reachable from the remote branch with the branch's own name is on
+        # the remote; one only on another remote branch still counts (0.13.23).
+        mismas = misma_rama_remota(wt)
+        if mismas:
+            code, arriba = _git(wt, "rev-list", "HEAD", "--not", *mismas)
+            if code == 0:
+                quedan = set((arriba or "").split())
+                pendientes = [h for h in pendientes if h in quedan]
     if not pendientes:
         return ""
     iguales, copias = ya_arriba(wt, pendientes)  # 0.13.22: already upstream by content, or a rebased copy there

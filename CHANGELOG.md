@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.13.54
+
+- `cierra-pestana` no longer calls commits unpushed when they are already on the remote branch of the same name
+  (3-tier-memory, 2026-10-21, p-7ec0d884b7): «2 commit(s) suyo(s) sin subir» on plan-activo-ninguno, whose head was on
+  origin/plan-activo-ninguno hours before (PR #60). A branch made with `git checkout -b X origin/main` keeps
+  origin/main as its upstream, so `@{u}..HEAD` listed the whole branch until its merge, even after `git push origin
+  X`; in 3-tier 9 of 24 local branches track origin/main (2026-12-04).
+  - `retiro.misma_rama_remota()`: `refs/remotes/<remoto>/<rama>` with the checked-out branch's own name.
+    `guarda_sin_subir()` drops the commits reachable from it. A commit only on another remote branch still blocks
+    (0.13.23), and so does a commit made after the push.
+
 ## 0.13.53
 
 - A «Como retomar» that starts with the state of the work is no longer relieved (3-tier-memory, F5 of its threads
