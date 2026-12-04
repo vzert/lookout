@@ -7,7 +7,9 @@ and says which one, so the supervisor can pass it to the user.
 Signal 1, finished: its last turn says so — a «Como retomar: Ninguno» header (retomar.bloque → "nada"), or a quote the
 supervisor gives with --motivo that appears verbatim in that last turn (plan-ciclo: «No emito nada y termino aquí»).
 0.13.52: neither counts while retomar.para_agente reads a block from its session file (an open pendiente of its own:
-`ficha`) or an «Opcional» section citing an open one (retomar.OPCIONAL).
+`ficha`) or an «Opcional» section citing an open one (retomar.OPCIONAL). 0.13.53: a block that starts with the state
+of the work («Aparcado hasta …», «Esperando a …», «Lo lleva otra sesión …», retomar.ESPERA), in the last turn or in its
+session file, is not finished either: the modal.
 A goalspec [COMPLETION-REVIEW or a task marked terminada alone never count (askuserquestion-pendientes declared
 «¿Cerrado? Sí» and still waited for an answer). A live block («hay») is a relief, never a close.
 Signal 2, screen: the agent is quiet (deliver.quieto: herdr idle/done, or «working» only because of a background shell
@@ -47,6 +49,14 @@ RELEVO_NO_CIERRE = ("su último turno deja un bloque para retomar con trabajo: e
                     "`lookout relevo`, con --goalspec salvo que sea solo medir, y si no lo relevas, modal con --agentes; ambiguo → modal «¿Lo reinicio para que siga, cierro su pestaña o lo dejo?» con --agentes; si el usuario "
                     "contesta que la cierres, repite con --usuario-confirmo dN de una decisión --cierre --si-es; un vigente no se cierra ni "
                     "con su sí)")
+
+
+# 0.13.53 (codex r1): parked work (retomar.ESPERA) is neither a relief nor a silent close; the brake says so, with the
+# modal the user chose (2026-12-04: «cerrar su pestaña» recommended), not RELEVO_NO_CIERRE's «es un relevo»
+NO_CIERRE_ESPERA = ("su «Como retomar» dice que el trabajo está aparcado, espera a alguien o lo lleva otra sesión: no "
+                    "es un relevo ni un cierre sin preguntar → modal «¿Cierro su pestaña, lo reinicio o lo dejo?» con "
+                    "--agentes y cerrar recomendado; si el usuario elige cerrarla, repite con --usuario-confirmo dN de "
+                    "una decisión --cierre --si-es")
 
 
 # 0.13.49: events of an agent between turns: a Stop, a wait on its background task, a session not prompted yet or
@@ -93,12 +103,16 @@ def senal_terminado(entry, motivo="", project_id=""):
         r = retomar.para_agente(project_id, entry["session_id"]) if project_id else None
         if r and ((r.get("motivo") or "").startswith(retomar.CERRADO) or r.get("estado") == "nada"):
             return ""  # 0.13.52: «Ninguno» + an «Opcional» section whose pendientes are all closed
+        if r and retomar.ESPERA in (r.get("motivo") or ""):
+            return NO_CIERRE_ESPERA
         return RELEVO_NO_CIERRE
     # 0.13.52: a «Ninguno» or a --motivo quote is not finished while its session file's «Como retomar» still leaves a
     # pendiente open (retomar.de_ficha; 3-tier-memory 2026-11-07, «Proximo paso» closed with p-1453f5b773 open), or
     # while an «Opcional — otra sesión» section of its last turn cites one (the modal, retomar.OPCIONAL)
     f = retomar.para_agente(project_id, entry["session_id"]) if project_id else None
     if f and (f.get("ficha") or retomar.OPCIONAL in (f.get("motivo") or "")):
+        if f.get("estado") != "vigente" and retomar.ESPERA in (f.get("motivo") or ""):
+            return NO_CIERRE_ESPERA
         return no_cierre_vigente(f, entry.get("nombre", "?")) if f.get("estado") == "vigente" else RELEVO_NO_CIERRE
     if estado == "nada":
         return ""

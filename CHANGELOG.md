@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.13.53
+
+- A «Como retomar» that starts with the state of the work is no longer relieved (3-tier-memory, F5 of its threads
+  plan, p-9d305886ae): when there is nothing to do today, 3-tier's closing line starts with «Aparcado hasta
+  AAAA-MM-DD — …», «Esperando a <quién> (revisar …) — …» or «Lo lleva otra sesión — …» instead of «Ninguno». lookout
+  read it as a normal block, found its p-id open and made it `vigente`, which the supervisor relieves by default.
+  - `retomar.ESTADO_RE`: the three phrases at the start of the block, as loose as «Ninguno» (`**…**`, `_…_`, a
+    no-break space, «sesion» without accent, «aparcada», «aparcados», «Esperando al …», «La lleva …»). A phrase inside
+    a normal block («Tarea principal: … — aparcada hasta …») does not count.
+  - `bloque()`: that line (inline, or the first line under a «## Como retomar» heading) is the block with the rest of
+    its section, checked before the fenced block: the calendar prompt fenced right under it no longer hides the word.
+    `ficha_de()` does the same for the session file's section.
+  - `info()`: `ambiguo` with the motive `dice «Aparcado/Esperando/Lo lleva otra sesión»: …` (constant `ESPERA`),
+    never `vigente`; without a p-id it is «el bloque no cita ningún pendiente; » + that motive; with every cited id
+    closed it is still `todo lo que cita ya está cerrado`. `de_ficha()` lets it through, p-id or not, so a session
+    file that says «Aparcado … (p-id open)» under a last turn of «termino aquí» goes to the modal: neither a relief nor
+    a silent close with `--motivo` (the user's decision, 2026-12-04).
+- `retomar.accion()` and the skill supervisa: the modal for that motive recommends «cerrar su pestaña», not restarting
+  it (the user's decision, 2026-12-04); the recommendation goes in the action, before the motive the digest may clip.
+  The close the modal recommends works: with the user's yes (`--usuario-confirmo dN`) it closes by both routes.
+- `retiro.NO_CIERRE_ESPERA`: `cierra-pestana` refuses parked work with its own text (modal, close recommended), not
+  `RELEVO_NO_CIERRE`'s «es un relevo» (codex r1).
+- Codex r1-r2, inputs that still relieved parked work: `bloque()` first looks at every «Como retomar» / «Siguiente
+  sesión» header of the turn (`_estado`), and when one starts with the state of the work, on its line or as the first
+  line under it, that is the block; a fenced calendar prompt that says «Como retomar: …» (```, ~~~ or quoted) or a later
+  header no longer replaces it (r1 filtered headers inside fences instead, and that turned a fenced «Ninguno — p-…
+  abierto» under «Siguiente sesión» into vigente: codex r2). With every cited id closed and no timestamp it is
+  CERRADO. Codex r3: an empty «>» line before the state line is skipped, an annotated assignment («aparcado: bool =
+  …») is not a state, and a session file whose «## Como retomar: Aparcado …» heading ends the file without a newline is
+  read. A numbered header («1. Como retomar: …») is still not a header, as on main (r2 made it one, and «9. Como
+  retomar: Ninguno» after a live block then closed it silently: reverted, the user's decision 2026-12-04). A no-break space between «Como» and «retomar» is a header; a numbered
+  list marker («1. **Aparcado hasta …**») is skipped; the session file's heading is read in any case («## COMO
+  RETOMAR») and its own text is kept («## Como retomar: Aparcado …»); with no `memory/_pendientes.md` or no timestamp
+  the motive keeps `ESPERA`.
+- Adversary r1: the digest line of parked work puts the action before its ids (with four ids the 160-column clip cut
+  «cerrar recomendado»); ESTADO_RE also takes «Pausado», «En pausa», «En espera de», «A la espera de», «Lo lleva/tiene
+  otro agente», «Aparcamos», never an assignment and no English word (codex r2: `waiting = False` in a fenced code
+  block); the skill's general `ambiguo` rule names this exception.
+  Docstrings of retomar and retiro.
+
 ## 0.13.52
 
 - An agent whose session leaves a pendiente of its own open is relieved, not closed (3-tier-memory, 2026-11-07:

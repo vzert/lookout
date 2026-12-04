@@ -19,6 +19,10 @@
   agent worked it), so «Ninguno» in the last turn is not «nothing to resume» then. «Ninguno» + an «Opcional — otra
   sesión» section citing an open pendiente is ambiguo (OPCIONAL). A block whose open pendientes are all `_bloqueado`
   is ambiguo, not vigente.
+- 0.13.53: a block that starts with the state of the work — «Aparcado hasta …», «Esperando a …», «Lo lleva otra
+  sesión …» (3-tier's closing line when there is nothing to do today), in the last turn or in the session file — is
+  ambiguo (`ESPERA`, to the user's modal), never vigente, with or without a p-id; with every cited id closed it is
+  `CERRADO`. A fenced calendar prompt under that line does not replace it.
 - `config(path)` reads the model (with its window, «claude-opus-5-5[1m]»), effort and permission mode the agent ran
   with, so its relief runs the same way. None for one that cannot be read: then no automatic relief.
 """
@@ -28,7 +32,10 @@ import os
 import re
 import time
 
-HEAD_RE = re.compile(r"(?im)^[^\w\n]*(?:como retomar|siguiente sesi[oó]n)\b[^\n]*$|^#+[ \t]*como retomar[^\n]*$")
+# 0.13.53 (codex r1): any space between the words, a no-break one too («Como\u00a0retomar: Aparcado …» was skipped and an
+# older block of the turn relieved)
+HEAD_RE = re.compile(r"(?im)^[^\w\n]*(?:como[^\S\n]+retomar|siguiente[^\S\n]+sesi[oó]n)\b[^\n]*$"
+                     r"|^#+[ \t]*como[^\S\n]+retomar[^\n]*$")
 FENCE_RE = re.compile(r"```[^\n]*\n(.*?)```", re.S)
 # «Ninguno», «Nada que retomar», or one of them followed by a dash and its explanation («Ninguno — los tres pendientes
 # quedaron cerrados»). Adversary round 1: a prefix match took «Ninguno, salvo que falta desplegar» for finished.
@@ -47,21 +54,67 @@ PID_RE = re.compile(r"(?<![0-9A-Za-z-])p-[0-9a-f]{10}(?![0-9A-Za-z])")
 # when it cites a pendiente still open it goes to the user's modal, «Reiniciarlo para que siga» recommended.
 OPC_RE = re.compile(r"(?im)^[^\w\n]*opcional\b[^\n]*$")
 OPCIONAL = "solo deja un bloque «Opcional — otra sesión»: modal, con «Reiniciarlo para que siga» recomendado"
+# 0.13.53: 3-tier's closing line (F5 of its threads plan, p-9d305886ae) starts with the state of the work when there is
+# nothing to do today: «Aparcado hasta AAAA-MM-DD — …», «Esperando a <quién> (revisar …) — …», «Lo lleva otra sesión —
+# …». Read as a normal block its open p-id made it vigente and parked work was relieved. Like a «Ninguno» that cites an
+# open pendiente, it goes to the user's modal; with every cited id closed it is CERRADO. Loose on purpose: a miss
+# relieves parked work, a false hit costs one modal (rule 83: the doubtful case goes to the modal). Only at the start of
+# the block: «Tarea principal: … — aparcada hasta …» inside a normal block is still a block.
+# Adversary r1-r2: «Pausado», «En pausa», «En espera de», «A la espera de», «Lo lleva/tiene otro agente». Codex r2: no
+# English words («waiting = False» in a fenced code block was read as parked) and not an assignment.
+ESTADO_RE = re.compile(r"(?i)^(?:[\W_]|\d+[.)])*(?:aparcad[oa]s?|aparcamos|pausad[oa]s?|esperando|en[\W_]+(?:espera|pausa)"
+                       r"|a[\W_]+la[\W_]+espera|l[oa][\W_]+(?:lleva|tiene)[\W_]+(?:otr[oa]|la|el)[\W_]+(?:sesi[oó]n|agente))"
+                       r"(?![^\W_])(?![^\S\n]*(?::[^\n=]*)?=)")  # codex r3: «aparcado: bool = False»
+ESPERA = ("dice «Aparcado/Esperando/Lo lleva otra sesión»: espera una fecha, a alguien o a otra sesión; no se releva, "
+          "pregúntale al usuario")
+
+
+def _inline(header):
+    """What follows the header's words, after any colon, dash or formatting."""
+    if "como retomar" in header.lower():
+        # 0.13.9 (adversary r5): «## Como retomar — Ninguno», «**Como retomar** — Ninguno, p-…» lost it
+        return re.sub(r"^[\W_]+", "", re.split(r"(?i)como retomar", header, 1)[1]).strip()
+    return header.split(":", 1)[1].strip() if ":" in header else ""
+
+
+def _estado(text, heads):
+    """0.13.53: the block when ANY «Como retomar» / «Siguiente sesión» header of the turn starts with the state of the
+    work, on its own line or as the first line under it (a fence marker or a quote skipped): that line and the rest of
+    its section, else "". Read before choosing the turn's block, so neither a fenced calendar prompt that says «Como
+    retomar: …» (```, ~~~, quoted) nor a later header replaces it: parked work in a turn goes to the modal (codex r1-r2;
+    a filter of headers inside fences turned a fenced «Ninguno — p-… abierto» into vigente)."""
+    for m in reversed(heads):
+        header = " ".join(m.group(0).split())
+        rest = text[m.end():]
+        inline = _inline(header)
+        nxt = re.search(r"(?m)^#+\s", rest)
+        cuerpo = (rest[:nxt.start()] if nxt else rest).strip()
+        if inline and ESTADO_RE.match(inline):
+            return (inline + "\n" + cuerpo).strip()
+        if inline and not inline.lower().startswith("copia"):
+            continue
+        lines = cuerpo.splitlines()
+        for i, line in enumerate(lines):
+            if not line.strip(" \t>") or re.match(r"^[>\s]*(?:```|~~~)", line):  # codex r3: an empty «>» line
+                continue
+            if ESTADO_RE.match(line.strip()):
+                return "\n".join(lines[i:]).strip()
+            break
+    return ""
 
 
 def bloque(text):
     """(estado, block): "nada" when the header line itself says there is nothing to resume (a «ninguno» in the BODY
     of a block with a live «Proximo paso» does not count), "hay" with the block, "" when there is no block."""
     text = text or ""
-    for m in reversed(list(HEAD_RE.finditer(text))):  # the last block of the turn wins
-        header = m.group(0)
+    heads = list(HEAD_RE.finditer(text))
+    est = _estado(text, heads)
+    if est:
+        return "hay", est
+    for m in reversed(heads):  # the last block of the turn wins
+        header = " ".join(m.group(0).split())
         rest = text[m.end():]
-        if "como retomar" in header.lower():
-            # 0.13.9 (adversary r5): what follows the words, after any colon, dash or formatting («## Como retomar —
-            # Ninguno», «**Como retomar** — Ninguno, p-…» lost it)
-            inline = re.sub(r"^[\W_]+", "", re.split(r"(?i)como retomar", header, 1)[1]).strip()
-        else:
-            inline = header.split(":", 1)[1].strip() if ":" in header else ""
+        inline = _inline(header)
         if inline and NADA_RE.match(inline):
             if not PID_RE.search(inline) and not PID_RE.search(rest):
                 return "nada", inline  # a p-id cited anywhere after it means something is still cited: not «nothing»
@@ -243,15 +296,17 @@ def info(text, ts, raices, otros, ahora=None):
         if abiertos_ is not None:
             cerrados_, bloqueados_ = cerrados(r), bloqueados(r)
             break
+    espera = bool(ESTADO_RE.match(blk))
     if not pids:
-        out["motivo"] = "el bloque no cita ningún pendiente"
+        out["motivo"] = "el bloque no cita ningún pendiente" + ("; " + ESPERA if espera else "")
         return out
     opcional = bool(NINGUNO_RE.match(blk)) and solo_opcional(blk, pids)
     if abiertos_ is None:
         # 0.13.52, the user's decision: an «Opcional» section that cannot be checked goes to the modal too
-        out["motivo"] = "no encuentro memory/_pendientes.md" + ("; " + OPCIONAL if opcional else "")
+        out["motivo"] = "no encuentro memory/_pendientes.md" + ("; " + OPCIONAL if opcional else "") + (
+            "; " + ESPERA if espera else "")  # 0.13.53 (codex r1): a parked block that cannot be checked is still parked
         return out
-    if ts is None:
+    if ts is None and not espera:  # codex r2: parked work needs no timestamp (no relief); CERRADO still applies
         out["motivo"] = "no sé de cuándo es el bloque"
         return out
     vivos = [p for p in pids if p in abiertos_]
@@ -264,6 +319,10 @@ def info(text, ts, raices, otros, ahora=None):
     if not vivos and not perdidos:  # every p-id closed: the user decides (usually closing it); none left to list
         out["pendientes"] = []
         out["motivo"] = "%s: %s" % (CERRADO, ", ".join(cerrados_l))
+        return out
+    if espera:  # 0.13.53: parked, waiting or taken by another session: the modal, never vigente
+        out["pendientes"] = vivos + perdidos
+        out["motivo"] = ESPERA
         return out
     if NINGUNO_RE.match(blk):
         # 0.13.9, the user's rule: a «Ninguno» that cites a pendiente still open is neither a relief nor a close on its
@@ -360,7 +419,8 @@ def para_agente(project_id, session_id, transcript_path=None, cwd="", ultimo=Non
 
 
 SESION_RE = re.compile(r"(?:^|/)memory/sessions/[^/]+\.md$")
-COMO_RETOMAR_RE = re.compile(r"(?ms)^##[ \t]*Como retomar[^\n]*\n(.*?)(?=^##[ \t]|\Z)")
+# 0.13.53 (codex r1): any case («## COMO RETOMAR»), and the heading's own text is kept («## Como retomar: Aparcado …»)
+COMO_RETOMAR_RE = re.compile(r"(?ims)^##[ \t]*como[^\S\n]+retomar([^\n]*)(?:\n|\Z)(.*?)(?=^##[ \t]|\Z)")  # r3: EOF
 
 
 SID_RE = re.compile(r"(?m)^session_id:[ \t]*([0-9a-f-]{8,})")
@@ -411,8 +471,13 @@ def ficha_de(path):
         c = COMO_RETOMAR_RE.search(body)
         if not c:
             return fp, ts, ""
-        f = FENCE_RE.search(c.group(1))
-        return fp, ts, (f.group(1) if f else c.group(1)).strip()
+        inline, seccion = re.sub(r"^[\W_]+", "", c.group(1)).strip(), c.group(2).strip()
+        if inline and ESTADO_RE.match(inline):  # 0.13.53: «## Como retomar: Aparcado hasta …» on the heading itself
+            return fp, ts, (inline + "\n" + seccion).strip()
+        if ESTADO_RE.match(seccion):  # 0.13.53: the state line, not the calendar prompt fenced under it
+            return fp, ts, seccion
+        f = FENCE_RE.search(seccion)
+        return fp, ts, (f.group(1) if f else seccion).strip()
     return "", None, ""
 
 
@@ -428,10 +493,11 @@ def de_ficha(path, raices, otros):
     if not fp or not texto or NINGUNO_RE.match(texto):
         return None
     r = info("## Como retomar\n" + texto, ts, raices, otros)
-    if not r or not r.get("pendientes"):
+    espera = bool(r) and ESPERA in (r.get("motivo") or "")  # 0.13.53: parked work goes to the modal, p-id or not
+    if not r or not (r.get("pendientes") or espera):
         return None
-    if r.get("estado") != "vigente" and not (r.get("motivo") or "").startswith(("otro agente trabajó",
-                                                                                 "solo cita pendientes bloqueados")):
+    if r.get("estado") != "vigente" and not espera and not (r.get("motivo") or "").startswith((
+            "otro agente trabajó", "solo cita pendientes bloqueados")):
         return None
     r["ficha"] = fp
     r["texto"] = texto
@@ -446,6 +512,9 @@ def describe(r):
     if r.get("estado") == "nada":
         return "terminó: su «Como retomar» dice que no queda nada (%s)" % r.get("motivo", "")[:100]
     pend = ", ".join(r.get("pendientes") or []) or "sin pendiente"
+    if ESPERA in (r.get("motivo") or ""):
+        # 0.13.53 (adversary r1): the action first, before its ids: with 4 ids the digest's clip cut the recommendation
+        return "dejó trabajo aparcado → %s (%s, %s): %s" % (accion(r), pend, r.get("estado"), r["motivo"])
     # 0.13.3: what to do goes before the motive, which clip() may cut (live 3-tier 2026-10-16: «ambiguo: otro agente
     # trabajó…» and no modal); the motive closes the line
     return "dejó un bloque para retomar (%s, %s) → %s%s" % (pend, r.get("estado"), accion(r),
@@ -459,6 +528,10 @@ def accion(r):
         return "lookout relevo (--goalspec salvo que sea solo medir); si no lo relevas, modal con --agentes, sin cerrarla"
     if ((r or {}).get("motivo") or "").startswith(CERRADO):
         return "lookout cierra-pestana (terminó)"
+    if ESPERA in ((r or {}).get("motivo") or ""):
+        # 0.13.53, the user's decision (2026-12-04): parked work is not relieved; the modal recommends closing its tab.
+        # Here and not only in the motive, which clip() cuts after a session file's name
+        return "modal con cerrar recomendado (aparcado/esperando: no relevar) «¿Cierro su pestaña, lo reinicio o lo dejo?»"
     return "modal «¿Lo reinicio para que siga, cierro su pestaña o lo dejo?»"
 
 
