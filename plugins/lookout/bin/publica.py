@@ -613,10 +613,14 @@ def puerta_abierta(st, p):
 def puerta_vencida(project_id, p):
     """0.13.47 (codex on 0.13.41): why the adversary gate of a `lista` no longer holds when lookout learns of its push
     ('' if it holds). The commit is on origin either way, so --hecho and concilia still record it, marked
-    `puerta_caducada`: before they accredited it as verified."""
+    `puerta_caducada`: before they accredited it as verified.
+    0.13.55 (p-c436b540c8): with no registry entry for the session (lookout never deletes one, so the registry was
+    lost or rebuilt) the gate cannot be read; it was '' and the push went down as verified."""
     import registry
     e = registry.load(project_id).get("agents", {}).get(p["session_id"])
-    if not e or puerta_abierta(gobierno.estado(project_id, e, guardar=False), p):
+    if not e:
+        return "su sesión no está en el registro y su verificación no se puede comprobar"
+    if puerta_abierta(gobierno.estado(project_id, e, guardar=False), p):
         return ""
     return "su último veredicto ya no es un hold válido"
 

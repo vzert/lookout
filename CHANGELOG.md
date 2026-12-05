@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.13.55
+
+- A `lista` whose session has no entry in the registry is no longer recorded as verified when its push reaches origin
+  (p-c436b540c8, Sonnet and codex on 0.13.47). `puerta_vencida` gave '' without an entry, so `concilia` and `--hecho`
+  marked it `publicada` with no gate read and no warning. Now they mark it `puerta_caducada` («su sesión no está en el
+  registro y su verificación no se puede comprobar») and say so. lookout never deletes an entry (a retired one keeps
+  it and its transcript is read as usual), so this needs a lost or rebuilt registry; reading the verdict from the
+  transcript without the task's other sessions was the alternative, and the user chose this one (2026-12-04).
+
 ## 0.13.54
 
 - `cierra-pestana` no longer calls commits unpushed when they are already on the remote branch of the same name
